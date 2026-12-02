@@ -1,0 +1,817 @@
+[
+    {
+        "id": "4a88ddbeea9e968e",
+        "type": "tab",
+        "label": "Smart Garden Kelompok 2",
+        "disabled": false,
+        "info": "Smart Garden - Irigasi Otomatis (SIF1502).\nDashboard: http://localhost:1880/ui\nBroker default: broker.hivemq.com:1883 (samakan dengan sketch Wokwi)."
+    },
+    {
+        "id": "91aa5b048449e3d0",
+        "type": "comment",
+        "z": "4a88ddbeea9e968e",
+        "name": "① UPLINK: sensor → Node-RED → Dashboard",
+        "info": "Parsing JSON, validasi 0–100%, gauge, chart, peringatan",
+        "x": 250,
+        "y": 40,
+        "wires": []
+    },
+    {
+        "id": "256902a333371953",
+        "type": "mqtt in",
+        "z": "4a88ddbeea9e968e",
+        "name": "sensor/kelembaban",
+        "topic": "iot/kelompok2/sensor/kelembaban",
+        "qos": "1",
+        "datatype": "utf8",
+        "broker": "cfcf90f3c295890a",
+        "nl": false,
+        "rap": true,
+        "rh": 0,
+        "inputs": 0,
+        "x": 160,
+        "y": 90,
+        "wires": [
+            [
+                "ee5a58c3dc6a4921"
+            ]
+        ]
+    },
+    {
+        "id": "b76871377846fb1d",
+        "type": "mqtt in",
+        "z": "4a88ddbeea9e968e",
+        "name": "sensor/suhu",
+        "topic": "iot/kelompok2/sensor/suhu",
+        "qos": "1",
+        "datatype": "utf8",
+        "broker": "cfcf90f3c295890a",
+        "nl": false,
+        "rap": true,
+        "rh": 0,
+        "inputs": 0,
+        "x": 140,
+        "y": 140,
+        "wires": [
+            [
+                "ee5a58c3dc6a4921"
+            ]
+        ]
+    },
+    {
+        "id": "1b7959c5db9027a7",
+        "type": "mqtt in",
+        "z": "4a88ddbeea9e968e",
+        "name": "status/# (umpan balik)",
+        "topic": "iot/kelompok2/status/#",
+        "qos": "1",
+        "datatype": "utf8",
+        "broker": "cfcf90f3c295890a",
+        "nl": false,
+        "rap": true,
+        "rh": 0,
+        "inputs": 0,
+        "x": 170,
+        "y": 260,
+        "wires": [
+            [
+                "36264c41900ea129"
+            ]
+        ]
+    },
+    {
+        "id": "ee5a58c3dc6a4921",
+        "type": "function",
+        "z": "4a88ddbeea9e968e",
+        "name": "Parse & Validasi",
+        "func": "// Parse & validasi data sensor + status perangkat\n// Output: 1=Kelembaban(gauge/chart) 2=Suhu(gauge/chart) 3=ke logika histeresis 4=peringatan\nconst T = msg.topic || '';\nconst w = flow.get('warn') || {};\nconst compose = () => {\n    const a = Object.values(w).filter(Boolean);\n    return { payload: a.length ? a.join('  |  ') : '✅ Tidak ada peringatan' };\n};\nconst setWarn = (k, v) => {\n    if ((w[k] || '') === v) return false;\n    w[k] = v;\n    flow.set('warn', w);\n    return true;\n};\n// Ambil angka dari payload {\"nilai\": x, \"satuan\": \"...\"}\nconst ambilNilai = (raw) => {\n    let obj = raw;\n    if (Buffer.isBuffer(raw)) raw = raw.toString();\n    if (typeof raw === 'string') {\n        try { obj = JSON.parse(raw); } catch (e) { return NaN; }\n    }\n    if (obj && typeof obj === 'object' && typeof obj.nilai === 'number') return obj.nilai;\n    return NaN;\n};\n\nif (T.endsWith('/sensor/kelembaban')) {\n    const n = ambilNilai(msg.payload);\n    if (!Number.isFinite(n) || n < 0 || n > 100) {\n        const ch = setWarn('data_kelembaban', '⚠ Data kelembaban tidak valid (harus 0–100%), ditolak');\n        node.status({ fill: 'red', shape: 'ring', text: 'kelembaban ditolak' });\n        return [null, null, null, ch ? compose() : null];\n    }\n    const ch = setWarn('data_kelembaban', '');\n    flow.set('kelembaban', n);\n    node.status({ fill: 'green', shape: 'dot', text: 'kelembaban ' + n + '%' });\n    return [\n        { payload: n, topic: 'Kelembaban (%)' },\n        null,\n        { payload: n, topic: 'kelembaban' },\n        ch ? compose() : null\n    ];\n}\n\nif (T.endsWith('/sensor/suhu')) {\n    const n = ambilNilai(msg.payload);\n    if (!Number.isFinite(n) || n < -40 || n > 80) {   // rentang DHT22\n        const ch = setWarn('data_suhu', '⚠ Data suhu tidak valid, ditolak');\n        node.status({ fill: 'red', shape: 'ring', text: 'suhu ditolak' });\n        return [null, null, null, ch ? compose() : null];\n    }\n    let ch = setWarn('data_suhu', '');\n    ch = setWarn('suhu', n > 35 ? '🌡 Suhu tinggi: ' + n.toFixed(1) + '°C (> 35°C)' : '') || ch;\n    node.status({ fill: n > 35 ? 'yellow' : 'green', shape: 'dot', text: 'suhu ' + n + '°C' });\n    return [null, { payload: n, topic: 'Suhu (°C)' }, null, ch ? compose() : null];\n}\n\nif (T.endsWith('/status/perangkat')) {\n    const s = String(msg.payload).trim();\n    let teks = '';\n    if (s === 'SENSOR_ERROR') teks = '⚠ Sensor gagal terbaca';\n    else if (s === 'OFFLINE') teks = '⚠ Perangkat OFFLINE';\n    const ch = setWarn('perangkat', teks);\n    return [null, null, null, ch ? compose() : null];\n}\nreturn null;\n",
+        "outputs": 4,
+        "timeout": 0,
+        "noerr": 0,
+        "initialize": "",
+        "finalize": "",
+        "libs": [],
+        "x": 390,
+        "y": 115,
+        "wires": [
+            [
+                "30d006116d26c725",
+                "13e1dc9d83957c3f"
+            ],
+            [
+                "f24dd1cfb2c36905",
+                "13e1dc9d83957c3f"
+            ],
+            [
+                "3d735f2bb3ac9ea8"
+            ],
+            [
+                "960f80730208de34"
+            ]
+        ]
+    },
+    {
+        "id": "30d006116d26c725",
+        "type": "ui_gauge",
+        "z": "4a88ddbeea9e968e",
+        "name": "",
+        "group": "2682a5397f3b4cd7",
+        "order": 1,
+        "width": "6",
+        "height": "4",
+        "gtype": "gage",
+        "title": "Kelembaban Tanah",
+        "label": "%",
+        "format": "{{value}}",
+        "min": 0,
+        "max": 100,
+        "colors": [
+            "#e74c3c",
+            "#f1c40f",
+            "#2ecc71"
+        ],
+        "seg1": "40",
+        "seg2": "60",
+        "diff": false,
+        "className": "",
+        "x": 640,
+        "y": 60,
+        "wires": []
+    },
+    {
+        "id": "f24dd1cfb2c36905",
+        "type": "ui_gauge",
+        "z": "4a88ddbeea9e968e",
+        "name": "",
+        "group": "2682a5397f3b4cd7",
+        "order": 2,
+        "width": "6",
+        "height": "4",
+        "gtype": "gage",
+        "title": "Suhu Udara",
+        "label": "°C",
+        "format": "{{value}}",
+        "min": 0,
+        "max": 50,
+        "colors": [
+            "#3498db",
+            "#2ecc71",
+            "#e74c3c"
+        ],
+        "seg1": "25",
+        "seg2": "35",
+        "diff": false,
+        "className": "",
+        "x": 630,
+        "y": 110,
+        "wires": []
+    },
+    {
+        "id": "13e1dc9d83957c3f",
+        "type": "ui_chart",
+        "z": "4a88ddbeea9e968e",
+        "name": "",
+        "group": "2682a5397f3b4cd7",
+        "order": 3,
+        "width": "12",
+        "height": "6",
+        "label": "Tren Kelembaban & Suhu",
+        "chartType": "line",
+        "legend": "true",
+        "xformat": "HH:mm:ss",
+        "interpolate": "linear",
+        "nodata": "Menunggu data sensor...",
+        "dot": false,
+        "ymin": "0",
+        "ymax": "100",
+        "removeOlder": "15",
+        "removeOlderPoints": "",
+        "removeOlderUnit": "60",
+        "cutout": 0,
+        "useOneColor": false,
+        "useUTC": false,
+        "colors": [
+            "#1f77b4",
+            "#ff7f0e",
+            "#2ca02c",
+            "#d62728",
+            "#9467bd",
+            "#8c564b",
+            "#e377c2",
+            "#7f7f7f",
+            "#bcbd22",
+            "#17becf"
+        ],
+        "outputs": 1,
+        "useDifferentColor": false,
+        "className": "",
+        "x": 650,
+        "y": 160,
+        "wires": [
+            []
+        ]
+    },
+    {
+        "id": "36264c41900ea129",
+        "type": "switch",
+        "z": "4a88ddbeea9e968e",
+        "name": "Rute status",
+        "property": "topic",
+        "propertyType": "msg",
+        "rules": [
+            {
+                "t": "eq",
+                "v": "iot/kelompok2/status/pompa",
+                "vt": "str"
+            },
+            {
+                "t": "eq",
+                "v": "iot/kelompok2/status/lampu",
+                "vt": "str"
+            },
+            {
+                "t": "eq",
+                "v": "iot/kelompok2/status/perangkat",
+                "vt": "str"
+            }
+        ],
+        "checkall": "true",
+        "repair": false,
+        "outputs": 3,
+        "x": 370,
+        "y": 260,
+        "wires": [
+            [
+                "0f466583d3d76260",
+                "37b8f57a703369c6"
+            ],
+            [
+                "478dab92527c38cf"
+            ],
+            [
+                "292a7357dd28beba",
+                "ee5a58c3dc6a4921"
+            ]
+        ]
+    },
+    {
+        "id": "292a7357dd28beba",
+        "type": "ui_text",
+        "z": "4a88ddbeea9e968e",
+        "group": "2682a5397f3b4cd7",
+        "order": 4,
+        "width": "12",
+        "height": "1",
+        "name": "",
+        "label": "Status Perangkat",
+        "format": "{{msg.payload}}",
+        "layout": "row-spread",
+        "className": "",
+        "style": false,
+        "font": "",
+        "fontSize": 16,
+        "color": "#000000",
+        "x": 650,
+        "y": 230,
+        "wires": []
+    },
+    {
+        "id": "960f80730208de34",
+        "type": "ui_text",
+        "z": "4a88ddbeea9e968e",
+        "group": "2682a5397f3b4cd7",
+        "order": 5,
+        "width": "12",
+        "height": "1",
+        "name": "",
+        "label": "Peringatan",
+        "format": "{{msg.payload}}",
+        "layout": "row-spread",
+        "className": "",
+        "style": false,
+        "font": "",
+        "fontSize": 16,
+        "color": "#000000",
+        "x": 630,
+        "y": 290,
+        "wires": []
+    },
+    {
+        "id": "ffdd62094deaa6b2",
+        "type": "comment",
+        "z": "4a88ddbeea9e968e",
+        "name": "② DOWNLINK: histeresis AUTO + kontrol MANUAL + fail-safe 60 detik",
+        "info": "",
+        "x": 330,
+        "y": 350,
+        "wires": []
+    },
+    {
+        "id": "3d735f2bb3ac9ea8",
+        "type": "function",
+        "z": "4a88ddbeea9e968e",
+        "name": "Histeresis & Fail-safe",
+        "func": "// Histeresis irigasi + kendali manual + fail-safe\n// msg.topic: \"kelembaban\" (dari F1) | \"manual_pompa\" (ui_switch) | \"failsafe\" (trigger 60 dtk)\n// Output: 1 = perintah ke mqtt out pompa, 2 = peringatan\nconst BATAS_ON = 40;    // < 40%  -> pompa ON\nconst BATAS_OFF = 60;   // >= 60% -> pompa OFF\nconst T = msg.topic;\nconst mode = flow.get('mode') || 'AUTO';\nconst w = flow.get('warn') || {};\nconst compose = () => {\n    const a = Object.values(w).filter(Boolean);\n    return { payload: a.length ? a.join('  |  ') : '✅ Tidak ada peringatan' };\n};\nconst kirim = (p) => {\n    flow.set('pompa_cmd', p);\n    node.status({ fill: p === 'ON' ? 'blue' : 'grey', shape: 'dot', text: mode + ' → pompa ' + p });\n    return { payload: p };\n};\n\nif (T === 'kelembaban') {\n    const v = Number(msg.payload);\n    let warn = null;\n    // Kunci fail-safe dilepas setelah tanah cukup basah\n    if (v >= BATAS_OFF && flow.get('failsafe_lock') === true) {\n        flow.set('failsafe_lock', false);\n        w.failsafe = '';\n        flow.set('warn', w);\n        warn = compose();\n    }\n    if (mode !== 'AUTO') return [null, warn];\n    const cmd = flow.get('pompa_cmd') || 'OFF';\n    const lock = flow.get('failsafe_lock') === true;\n    if (v < BATAS_ON && cmd !== 'ON' && !lock) return [kirim('ON'), warn];\n    if (v >= BATAS_OFF && cmd !== 'OFF') return [kirim('OFF'), warn];\n    return [null, warn];   // zona penyangga 40–60%: pertahankan status terakhir\n}\n\nif (T === 'manual_pompa') {\n    if (mode !== 'MANUAL') return null;   // saklar diabaikan saat mode AUTO\n    const p = (msg.payload === 'ON') ? 'ON' : 'OFF';\n    let warn = null;\n    if (p === 'ON' && w.failsafe) { w.failsafe = ''; flow.set('warn', w); warn = compose(); }\n    return [kirim(p), warn];\n}\n\nif (T === 'failsafe') {\n    flow.set('failsafe_lock', true);\n    w.failsafe = '⏱ Fail-safe: pompa dimatikan otomatis setelah 60 detik';\n    flow.set('warn', w);\n    return [kirim('OFF'), compose()];\n}\nreturn null;\n",
+        "outputs": 2,
+        "timeout": 0,
+        "noerr": 0,
+        "initialize": "",
+        "finalize": "",
+        "libs": [],
+        "x": 390,
+        "y": 420,
+        "wires": [
+            [
+                "691406cec31c29fe"
+            ],
+            [
+                "960f80730208de34"
+            ]
+        ]
+    },
+    {
+        "id": "691406cec31c29fe",
+        "type": "mqtt out",
+        "z": "4a88ddbeea9e968e",
+        "name": "aktuator/pompa",
+        "topic": "iot/kelompok2/aktuator/pompa",
+        "qos": "1",
+        "retain": "false",
+        "respTopic": "",
+        "contentType": "",
+        "userProps": "",
+        "correl": "",
+        "expiry": "",
+        "broker": "cfcf90f3c295890a",
+        "x": 640,
+        "y": 400,
+        "wires": []
+    },
+    {
+        "id": "37b8f57a703369c6",
+        "type": "trigger",
+        "z": "4a88ddbeea9e968e",
+        "name": "Fail-safe 60 dtk",
+        "op1": "1",
+        "op2": "OFF",
+        "op1type": "nul",
+        "op2type": "str",
+        "duration": "60",
+        "extend": false,
+        "overrideDelay": false,
+        "units": "s",
+        "reset": "OFF",
+        "bytopic": "all",
+        "topic": "topic",
+        "outputs": 1,
+        "x": 150,
+        "y": 330,
+        "wires": [
+            [
+                "b0d943942459c24c"
+            ]
+        ]
+    },
+    {
+        "id": "b0d943942459c24c",
+        "type": "change",
+        "z": "4a88ddbeea9e968e",
+        "name": "topic = failsafe",
+        "rules": [
+            {
+                "t": "set",
+                "p": "topic",
+                "pt": "msg",
+                "to": "failsafe",
+                "tot": "str"
+            }
+        ],
+        "action": "",
+        "property": "",
+        "from": "",
+        "to": "",
+        "reg": false,
+        "x": 370,
+        "y": 330,
+        "wires": [
+            [
+                "3d735f2bb3ac9ea8"
+            ]
+        ]
+    },
+    {
+        "id": "0f466583d3d76260",
+        "type": "ui_switch",
+        "z": "4a88ddbeea9e968e",
+        "name": "",
+        "label": "Pompa Air",
+        "tooltip": "",
+        "group": "f29345b8148903f7",
+        "order": 2,
+        "width": "6",
+        "height": "1",
+        "passthru": false,
+        "decouple": "false",
+        "topic": "manual_pompa",
+        "topicType": "str",
+        "style": "",
+        "onvalue": "ON",
+        "onvalueType": "str",
+        "onicon": "",
+        "oncolor": "",
+        "offvalue": "OFF",
+        "offvalueType": "str",
+        "officon": "",
+        "offcolor": "",
+        "animate": true,
+        "className": "",
+        "x": 150,
+        "y": 480,
+        "wires": [
+            [
+                "3d735f2bb3ac9ea8"
+            ]
+        ]
+    },
+    {
+        "id": "478dab92527c38cf",
+        "type": "ui_switch",
+        "z": "4a88ddbeea9e968e",
+        "name": "",
+        "label": "Lampu Grow Light",
+        "tooltip": "",
+        "group": "f29345b8148903f7",
+        "order": 3,
+        "width": "6",
+        "height": "1",
+        "passthru": false,
+        "decouple": "false",
+        "topic": "lampu",
+        "topicType": "str",
+        "style": "",
+        "onvalue": "ON",
+        "onvalueType": "str",
+        "onicon": "",
+        "oncolor": "",
+        "offvalue": "OFF",
+        "offvalueType": "str",
+        "officon": "",
+        "offcolor": "",
+        "animate": true,
+        "className": "",
+        "x": 170,
+        "y": 540,
+        "wires": [
+            [
+                "670e879e65d372d9"
+            ]
+        ]
+    },
+    {
+        "id": "670e879e65d372d9",
+        "type": "mqtt out",
+        "z": "4a88ddbeea9e968e",
+        "name": "aktuator/lampu",
+        "topic": "iot/kelompok2/aktuator/lampu",
+        "qos": "1",
+        "retain": "false",
+        "respTopic": "",
+        "contentType": "",
+        "userProps": "",
+        "correl": "",
+        "expiry": "",
+        "broker": "cfcf90f3c295890a",
+        "x": 400,
+        "y": 540,
+        "wires": []
+    },
+    {
+        "id": "5da331ea9bddf299",
+        "type": "ui_switch",
+        "z": "4a88ddbeea9e968e",
+        "name": "",
+        "label": "Mode MANUAL (mati = AUTO)",
+        "tooltip": "",
+        "group": "f29345b8148903f7",
+        "order": 1,
+        "width": "6",
+        "height": "1",
+        "passthru": false,
+        "decouple": "false",
+        "topic": "mode",
+        "topicType": "str",
+        "style": "",
+        "onvalue": "MANUAL",
+        "onvalueType": "str",
+        "onicon": "",
+        "oncolor": "",
+        "offvalue": "AUTO",
+        "offvalueType": "str",
+        "officon": "",
+        "offcolor": "",
+        "animate": true,
+        "className": "",
+        "x": 190,
+        "y": 600,
+        "wires": [
+            [
+                "cd58a50bebd58c2d"
+            ]
+        ]
+    },
+    {
+        "id": "cd58a50bebd58c2d",
+        "type": "function",
+        "z": "4a88ddbeea9e968e",
+        "name": "Simpan Mode",
+        "func": "// Penyimpanan mode AUTO / MANUAL\nconst mode = (msg.payload === 'MANUAL') ? 'MANUAL' : 'AUTO';\nflow.set('mode', mode);\nnode.status({ fill: mode === 'AUTO' ? 'green' : 'yellow', shape: 'dot', text: mode });\n// Saklar pompa hanya aktif pada mode MANUAL\nreturn { payload: flow.get('pompa_cmd') || 'OFF', enabled: (mode === 'MANUAL') };\n",
+        "outputs": 1,
+        "timeout": 0,
+        "noerr": 0,
+        "initialize": "",
+        "finalize": "",
+        "libs": [],
+        "x": 400,
+        "y": 600,
+        "wires": [
+            [
+                "0f466583d3d76260"
+            ]
+        ]
+    },
+    {
+        "id": "3cf97decc8ae2630",
+        "type": "inject",
+        "z": "4a88ddbeea9e968e",
+        "name": "Mode awal AUTO",
+        "props": [
+            {
+                "p": "payload"
+            }
+        ],
+        "repeat": "",
+        "crontab": "",
+        "once": true,
+        "onceDelay": 1,
+        "topic": "",
+        "payload": "AUTO",
+        "payloadType": "str",
+        "x": 170,
+        "y": 650,
+        "wires": [
+            [
+                "cd58a50bebd58c2d"
+            ]
+        ]
+    },
+    {
+        "id": "57e36603138fad01",
+        "type": "comment",
+        "z": "4a88ddbeea9e968e",
+        "name": "③ SIMULASI UJI (opsional): langsung ke 'Parse & Validasi', tanpa broker",
+        "info": "Dipakai untuk skenario Tabel 6.1 tanpa memutar potensiometer di Wokwi",
+        "x": 330,
+        "y": 710,
+        "wires": []
+    },
+    {
+        "id": "639cbb27817cb6da",
+        "type": "inject",
+        "z": "4a88ddbeea9e968e",
+        "name": "Uji 2: kelembaban 35% (<40 → ON)",
+        "props": [
+            {
+                "p": "payload"
+            },
+            {
+                "p": "topic",
+                "vt": "str"
+            }
+        ],
+        "repeat": "",
+        "crontab": "",
+        "once": false,
+        "onceDelay": 0.1,
+        "topic": "iot/kelompok2/sensor/kelembaban",
+        "payload": "{\"nilai\": 35, \"satuan\": \"%\"}",
+        "payloadType": "json",
+        "x": 210,
+        "y": 760,
+        "wires": [
+            [
+                "ee5a58c3dc6a4921"
+            ]
+        ]
+    },
+    {
+        "id": "564e812b1c43cfb7",
+        "type": "inject",
+        "z": "4a88ddbeea9e968e",
+        "name": "Uji 3a: kelembaban 45% (penyangga)",
+        "props": [
+            {
+                "p": "payload"
+            },
+            {
+                "p": "topic",
+                "vt": "str"
+            }
+        ],
+        "repeat": "",
+        "crontab": "",
+        "once": false,
+        "onceDelay": 0.1,
+        "topic": "iot/kelompok2/sensor/kelembaban",
+        "payload": "{\"nilai\": 45, \"satuan\": \"%\"}",
+        "payloadType": "json",
+        "x": 210,
+        "y": 805,
+        "wires": [
+            [
+                "ee5a58c3dc6a4921"
+            ]
+        ]
+    },
+    {
+        "id": "c33ac4b7260ecef5",
+        "type": "inject",
+        "z": "4a88ddbeea9e968e",
+        "name": "Uji 3b: kelembaban 62% (≥60 → OFF)",
+        "props": [
+            {
+                "p": "payload"
+            },
+            {
+                "p": "topic",
+                "vt": "str"
+            }
+        ],
+        "repeat": "",
+        "crontab": "",
+        "once": false,
+        "onceDelay": 0.1,
+        "topic": "iot/kelompok2/sensor/kelembaban",
+        "payload": "{\"nilai\": 62, \"satuan\": \"%\"}",
+        "payloadType": "json",
+        "x": 210,
+        "y": 850,
+        "wires": [
+            [
+                "ee5a58c3dc6a4921"
+            ]
+        ]
+    },
+    {
+        "id": "bfed5cf5d6502d48",
+        "type": "inject",
+        "z": "4a88ddbeea9e968e",
+        "name": "Uji 6: suhu 38°C (> 35)",
+        "props": [
+            {
+                "p": "payload"
+            },
+            {
+                "p": "topic",
+                "vt": "str"
+            }
+        ],
+        "repeat": "",
+        "crontab": "",
+        "once": false,
+        "onceDelay": 0.1,
+        "topic": "iot/kelompok2/sensor/suhu",
+        "payload": "{\"nilai\": 38, \"satuan\": \"C\"}",
+        "payloadType": "json",
+        "x": 210,
+        "y": 895,
+        "wires": [
+            [
+                "ee5a58c3dc6a4921"
+            ]
+        ]
+    },
+    {
+        "id": "ef42046e0f222a05",
+        "type": "inject",
+        "z": "4a88ddbeea9e968e",
+        "name": "Uji 6b: suhu 29°C (normal)",
+        "props": [
+            {
+                "p": "payload"
+            },
+            {
+                "p": "topic",
+                "vt": "str"
+            }
+        ],
+        "repeat": "",
+        "crontab": "",
+        "once": false,
+        "onceDelay": 0.1,
+        "topic": "iot/kelompok2/sensor/suhu",
+        "payload": "{\"nilai\": 29, \"satuan\": \"C\"}",
+        "payloadType": "json",
+        "x": 210,
+        "y": 940,
+        "wires": [
+            [
+                "ee5a58c3dc6a4921"
+            ]
+        ]
+    },
+    {
+        "id": "81b1fbbb36a63e6d",
+        "type": "inject",
+        "z": "4a88ddbeea9e968e",
+        "name": "Uji 7: kelembaban 150% (invalid)",
+        "props": [
+            {
+                "p": "payload"
+            },
+            {
+                "p": "topic",
+                "vt": "str"
+            }
+        ],
+        "repeat": "",
+        "crontab": "",
+        "once": false,
+        "onceDelay": 0.1,
+        "topic": "iot/kelompok2/sensor/kelembaban",
+        "payload": "{\"nilai\": 150, \"satuan\": \"%\"}",
+        "payloadType": "json",
+        "x": 210,
+        "y": 985,
+        "wires": [
+            [
+                "ee5a58c3dc6a4921"
+            ]
+        ]
+    },
+    {
+        "id": "cfcf90f3c295890a",
+        "type": "mqtt-broker",
+        "name": "Broker Smart Garden",
+        "broker": "broker.hivemq.com",
+        "port": "1883",
+        "clientid": "nodered-smartgarden-kel2",
+        "autoConnect": true,
+        "usetls": false,
+        "protocolVersion": "4",
+        "keepalive": "15",
+        "cleansession": true,
+        "autoUnsubscribe": true,
+        "birthTopic": "",
+        "birthQos": "0",
+        "birthPayload": "",
+        "birthMsg": {},
+        "closeTopic": "",
+        "closeQos": "0",
+        "closePayload": "",
+        "closeMsg": {},
+        "willTopic": "",
+        "willQos": "0",
+        "willPayload": "",
+        "willMsg": {},
+        "userProps": "",
+        "sessionExpiry": ""
+    },
+    {
+        "id": "2682a5397f3b4cd7",
+        "type": "ui_group",
+        "name": "Monitoring",
+        "tab": "72bffc8d5abd7522",
+        "order": 1,
+        "disp": true,
+        "width": "12",
+        "collapse": false,
+        "className": ""
+    },
+    {
+        "id": "f29345b8148903f7",
+        "type": "ui_group",
+        "name": "Kontrol",
+        "tab": "72bffc8d5abd7522",
+        "order": 2,
+        "disp": true,
+        "width": "6",
+        "collapse": false,
+        "className": ""
+    },
+    {
+        "id": "72bffc8d5abd7522",
+        "type": "ui_tab",
+        "name": "Smart Garden",
+        "icon": "dashboard",
+        "disabled": false,
+        "hidden": false
+    },
+    {
+        "id": "f50f5a39346a2a1e",
+        "type": "global-config",
+        "env": [],
+        "modules": {
+            "node-red-dashboard": "3.6.6"
+        }
+    }
+]
